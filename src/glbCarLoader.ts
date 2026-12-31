@@ -159,8 +159,8 @@ function isGlassMaterial(name: string, meshName = '') {
 function isLightMaterial(name: string, kind: 'head' | 'brake') {
   const n = name.toLowerCase()
   return kind === 'head'
-    ? n.includes('headlight') || n.includes('frontlight') || n.includes('drl') || n.includes('emissive_bulb') || n.includes('emissive_strip')
-    : n.includes('tailght') || n.includes('taillight') || n.includes('brake') || n.includes('third_brake')
+    ? n.includes('headlight') || n.includes('frontlight') || n.includes('drl') || n.includes('emissive_bulb') || n.includes('emissive_strip') || n === 'emit'
+    : n.includes('tailght') || n.includes('taillight') || n.includes('brake') || n.includes('third_brake') || n.includes('wmit_red') || n.includes('red_glass')
 }
 
 function createCustomPlateTexture(text: string): T.CanvasTexture | null {
@@ -222,6 +222,24 @@ export async function tryLoadGLBCar(
       // which creates a WebGL feedback loop during probe.update and blanks the driving canvas!).
       if (envMap && !(envMap as T.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) {
         mat.envMap = envMap
+      } else {
+        // In live driving without a CubeCamera envMap, keep metallic PBR materials from crushing to pure black
+        // in forest shade while preserving glossy clearcoat reflections from scene sunlight.
+        if (mat.metalness > 0.45 && !isGlassMaterial(mat.name, obj.name)) {
+          mat.metalness = 0.45
+        }
+        mat.envMapIntensity = Math.max(mat.envMapIntensity || 1, 1.45)
+        if (mat.roughness < 0.24 && !isGlassMaterial(mat.name, obj.name)) {
+          mat.roughness = 0.24
+        }
+      }
+      // Lift ultra-dark untextured body paint so cars like the BMW M4 read clearly in shade
+      if (isBodyMaterial(mat.name, obj.name) && !mat.map) {
+        const luma = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
+        if (luma < 0.14) {
+          mat.color.offsetHSL(0, 0, 0.22 - luma * 0.7)
+          mat.needsUpdate = true
+        }
       }
       if (customPlateTex && (mat.name === 'Wheel_Paint_Red_61' || obj.name === 'Object_1113')) {
         mat.map = customPlateTex
@@ -297,13 +315,13 @@ export async function tryLoadGLBCar(
   const uprights = uprightIds.map(list => findPivot(list)).filter((x): x is T.Object3D => !!x)
   const chassis = root.getObjectByName('Chassis') ?? root
 
-  // Normalize scale to real-world metres (helpful for USDZ exports in cm or arbitrary scale)
+  // Normalize scale to exact real-world metres so every imported car matches the road
   root.updateMatrixWorld(true)
   const rawBox = new T.Box3().setFromObject(root)
   const rawSize = rawBox.getSize(new T.Vector3())
   const horizMax = Math.max(rawSize.x, rawSize.z)
   const targetLen = getVehicle(carId).lengthM
-  if (Number.isFinite(horizMax) && horizMax > 0.01 && (horizMax > 8 || horizMax < 2.2)) {
+  if (Number.isFinite(horizMax) && horizMax > 0.01 && Math.abs(horizMax - targetLen) > 0.08) {
     const s = targetLen / horizMax
     root.scale.setScalar(s)
     root.updateMatrixWorld(true)
@@ -320,6 +338,16 @@ export async function tryLoadGLBCar(
 
   const group = new T.Group()
   group.add(root)
+
+  // Soft local fill light in live driving mode so shaded forest bends never turn dark cars into silhouettes
+  if (!envMap) {
+    const fillRear = new T.PointLight(0xdfeaff, 4.2, 8.5, 1.4)
+    fillRear.position.set(0, 2.6, 3.8)
+    group.add(fillRear)
+    const fillTop = new T.PointLight(0xfff6e8, 2.6, 7.5, 1.6)
+    fillTop.position.set(0.8, 3.4, -1.6)
+    group.add(fillTop)
+  }
 
   // Mount crisp custom "OMM" rear license plate flush against the actual BMW rear bumper mesh
   if (carId === 'bmw-m4') {
