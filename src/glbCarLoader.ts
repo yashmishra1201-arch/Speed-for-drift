@@ -6,7 +6,7 @@ import { type CarId, type PaintOption, getVehicle } from './vehicles.ts'
 
 // Expected 3D model file path per vehicle inside `public/models/` (supports .glb, .usdz, and .fbx).
 export const GLB_PATHS: Partial<Record<CarId, string>> = {
-  'porsche-911': '/models/porsche-911-full.glb',
+  'porsche-911': '/models/porsche-911.usdz',
   'nissan-gtr-r35': '/models/gtr/FINAL_MODEL_JRM.fbx',
   'toyota-gr-supra': '/models/ford-gt40.glb',
   'bmw-m4': '/models/bmw-m4-limited.glb',
