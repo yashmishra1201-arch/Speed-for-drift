@@ -9,7 +9,7 @@ export const GLB_PATHS: Partial<Record<CarId, string>> = {
   'porsche-911': '/models/porsche-911.usdz',
   'nissan-gtr-r35': '/models/gtr/FINAL_MODEL_JRM.fbx',
   'toyota-gr-supra': '/models/ford-gt40.glb',
-  'bmw-m4': '/models/bmw-m4-limited.glb',
+  'bmw-m4': '/models/bmw-m2/FINAL_MODEL.fbx',
   'lamborghini-huracan': '/models/mazda-787b.glb'
 }
 
@@ -30,7 +30,6 @@ export interface LoadedGLBCar {
 // Per-model orientation offset (raw GLB forward axis -> Fuji Drift -Z forward)
 const FORWARD_YAW: Partial<Record<CarId, number>> = {
   'porsche-911': Math.PI,
-  'bmw-m4': Math.PI,
   'lamborghini-huracan': Math.PI
 }
 
