@@ -39,42 +39,63 @@ const FORWARD_YAW: Partial<Record<CarId, number>> = {
 const loader = new GLTFLoader()
 const usdzLoader = new USDZLoader()
 const fbxLoader = new FBXLoader()
-const availability = new Map<string, boolean>()
 const inflightBytes = new Map<string, Promise<ArrayBuffer | null>>()
 const parsedCache = new Map<CarId, Promise<T.Group | null>>()
 const CACHE_NAME = 'fuji-drift-glb-v3'
 
-async function modelExists(url: string): Promise<boolean> {
-  if (availability.has(url)) return availability.get(url)!
-  try {
-    const res = await fetch(url, { method: 'HEAD' })
-    const ok = res.ok && !(res.headers.get('Content-Type') ?? '').includes('text/html')
-    availability.set(url, ok)
-    return ok
-  } catch {
-    availability.set(url, false)
-    return false
-  }
-}
-
-// Download once and persist in Cache Storage so reloads & re-entering the Garage are instant.
-async function fetchGLBBytes(url: string): Promise<ArrayBuffer | null> {
+// Download with streaming progress, avoiding triple RAM copies on large GLBs (e.g. 59 MB Porsche).
+// Huge files (> 25 MB) rely on the immutable HTTP cache header in vercel.json instead of Cache.put().
+async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): Promise<ArrayBuffer | null> {
   if (inflightBytes.has(url)) return inflightBytes.get(url)!
   const job = (async () => {
-    try {
-      const ok = await modelExists(url)
-      if (!ok) return null
-      const cache = typeof caches !== 'undefined' ? await caches.open(CACHE_NAME).catch(() => undefined) : undefined
-      const cached = await cache?.match(url).catch(() => undefined)
-      if (cached) return await cached.arrayBuffer()
-      const res = await fetch(url, { priority: 'high' })
-      if (!res.ok) return null
-      void cache?.put(url, res.clone()).catch(() => {})
-      return await res.arrayBuffer()
-    } catch {
-      return null
+    const cache = typeof caches !== 'undefined' ? await caches.open(CACHE_NAME).catch(() => undefined) : undefined
+    const cached = await cache?.match(url).catch(() => undefined)
+    if (cached) {
+      onProgress?.(100)
+      return await cached.arrayBuffer()
     }
-  })()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, { priority: 'high' })
+        if (!res.ok) continue
+        const contentType = res.headers.get('Content-Type') ?? ''
+        if (contentType.includes('text/html')) return null
+        const total = Number(res.headers.get('Content-Length') ?? 0)
+        // Only mirror smaller files (< 25 MB) into Cache Storage so mobile/low-RAM devices don't OOM
+        if (total > 0 && total < 25 * 1024 * 1024) {
+          void cache?.put(url, res.clone()).catch(() => {})
+        }
+        if (res.body && total > 0 && onProgress) {
+          const reader = res.body.getReader()
+          const buf = new Uint8Array(total)
+          let offset = 0
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value) {
+              if (offset + value.byteLength <= buf.byteLength) {
+                buf.set(value, offset)
+              }
+              offset += value.byteLength
+              onProgress(Math.min(99, Math.round((offset / total) * 100)))
+            }
+          }
+          onProgress(100)
+          return buf.buffer
+        }
+        const ab = await res.arrayBuffer()
+        onProgress?.(100)
+        return ab
+      } catch (err) {
+        console.warn(`Fetch attempt ${attempt + 1} failed for ${url}:`, err)
+      }
+    }
+    return null
+  })().then(res => {
+    // Never cache failures so Retry / revisiting a car can recover cleanly.
+    if (!res) inflightBytes.delete(url)
+    return res
+  })
   inflightBytes.set(url, job)
   return job
 }
@@ -84,18 +105,13 @@ export function preloadGLBCar(carId: CarId) {
   return getParsedTemplate(carId)
 }
 
-// Preload Porsche first so it never competes for bandwidth, then preload the remaining cars.
+// Do not saturate mobile/slow connections by downloading all ~100 MB of cars at once.
+// Each car loads immediately with full bandwidth and live progress when selected.
 export function preloadAllGLBCars() {
-  const ids = Object.keys(GLB_PATHS) as CarId[]
-  const first: CarId = 'porsche-911'
-  void getParsedTemplate(first).finally(() => {
-    for (const id of ids) {
-      if (id !== first) void getParsedTemplate(id)
-    }
-  })
+  // Intentionally lazy to prevent OOM & bandwidth contention across devices.
 }
 
-function getParsedTemplate(carId: CarId): Promise<T.Group | null> {
+function getParsedTemplate(carId: CarId, onProgress?: (pct: number) => void): Promise<T.Group | null> {
   const existing = parsedCache.get(carId)
   if (existing) return existing
   const url = GLB_PATHS[carId]
@@ -103,23 +119,38 @@ function getParsedTemplate(carId: CarId): Promise<T.Group | null> {
 
   const job = (async () => {
     if (url.toLowerCase().endsWith('.fbx')) {
-      const ok = await modelExists(url)
-      if (!ok) return null
-      const fbx = await fbxLoader.loadAsync(url)
-      return fbx
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const fbx = await fbxLoader.loadAsync(url, ev => {
+            if (ev.total > 0 && onProgress) {
+              onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
+            }
+          })
+          onProgress?.(100)
+          return fbx
+        } catch (err) {
+          console.warn(`FBX attempt ${attempt + 1} failed for ${url}:`, err)
+        }
+      }
+      return null
     }
-    const bytes = await fetchGLBBytes(url)
+    const bytes = await fetchGLBBytes(url, onProgress)
     if (!bytes) return null
     if (url.toLowerCase().endsWith('.usdz')) {
-      const group = usdzLoader.parse(bytes.slice(0))
-      return group
+      return usdzLoader.parse(bytes)
     }
-    const gltf = await loader.parseAsync(bytes.slice(0), '')
+    const gltf = await loader.parseAsync(bytes, '')
     return gltf.scene
-  })().catch(err => {
-    console.warn(`Failed to parse model ${url}:`, err)
-    return null
-  })
+  })()
+    .catch(err => {
+      console.warn(`Failed to parse model ${url}:`, err)
+      return null
+    })
+    .then(group => {
+      // Never cache null failures permanently.
+      if (!group) parsedCache.delete(carId)
+      return group
+    })
   parsedCache.set(carId, job)
   return job
 }
@@ -242,9 +273,10 @@ function cleanBmwM2Texture(mat: T.MeshStandardMaterial) {
 
 export async function tryLoadGLBCar(
   carId: CarId,
-  envMap?: T.Texture
+  envMap?: T.Texture,
+  onProgress?: (pct: number) => void
 ): Promise<LoadedGLBCar | null> {
-  const template = await getParsedTemplate(carId)
+  const template = await getParsedTemplate(carId, onProgress)
   if (!template) return null
 
   // Clone geometry/hierarchy from cached template so subsequent swaps are near-instant!
