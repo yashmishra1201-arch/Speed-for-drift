@@ -6,7 +6,7 @@ import { type CarId, type PaintOption, getVehicle } from './vehicles.ts'
 
 // Expected 3D model file path per vehicle inside `public/models/` (supports .glb, .usdz, and .fbx).
 export const GLB_PATHS: Partial<Record<CarId, string>> = {
-  'porsche-911': '/models/porsche-911.usdz',
+  'porsche-911': '/models/porsche-911-full.glb',
   'nissan-gtr-r35': '/models/gtr/FINAL_MODEL_JRM.fbx',
   'toyota-gr-supra': '/models/ford-gt40.glb',
   'bmw-m4': '/models/bmw-m2/FINAL_MODEL.fbx',
@@ -27,9 +27,12 @@ export interface LoadedGLBCar {
   dispose(): void
 }
 
-// Per-model orientation offset (raw GLB forward axis -> Fuji Drift -Z forward)
+// Per-model orientation offset (raw GLB/FBX forward axis -> Fuji Drift -Z forward)
 const FORWARD_YAW: Partial<Record<CarId, number>> = {
   'porsche-911': Math.PI,
+  'nissan-gtr-r35': Math.PI,
+  'toyota-gr-supra': Math.PI,
+  'bmw-m4': Math.PI,
   'lamborghini-huracan': Math.PI
 }
 
@@ -81,11 +84,15 @@ export function preloadGLBCar(carId: CarId) {
   return getParsedTemplate(carId)
 }
 
-// Preload every vehicle GLB in the background so switching cars is instantaneous.
+// Preload Porsche first so it never competes for bandwidth, then preload the remaining cars.
 export function preloadAllGLBCars() {
-  for (const id of Object.keys(GLB_PATHS) as CarId[]) {
-    void getParsedTemplate(id)
-  }
+  const ids = Object.keys(GLB_PATHS) as CarId[]
+  const first: CarId = 'porsche-911'
+  void getParsedTemplate(first).finally(() => {
+    for (const id of ids) {
+      if (id !== first) void getParsedTemplate(id)
+    }
+  })
 }
 
 function getParsedTemplate(carId: CarId): Promise<T.Group | null> {
@@ -187,6 +194,52 @@ function createCustomPlateTexture(text: string): T.CanvasTexture | null {
   return tex
 }
 
+function cleanBmwM2Texture(mat: T.MeshStandardMaterial) {
+  const img = mat.map?.image as (HTMLImageElement | ImageBitmap | HTMLCanvasElement) | undefined
+  if (!img || typeof document === 'undefined') return
+  const src = (img as HTMLImageElement).src || ''
+  if (!src.includes('car_bmw_m2_special_edition_occ')) return
+  const w = (img as HTMLImageElement).naturalWidth || (img as HTMLImageElement).width
+  const h = (img as HTMLImageElement).naturalHeight || (img as HTMLImageElement).height
+  if (!w || !h) return
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.drawImage(img as CanvasImageSource, 0, 0, w, h)
+  // Paint over BOTH Asphalt Airborne 8 plates (horizontal front & vertical rear) with clean matte-black plates
+  ctx.fillStyle = '#0c0f14'
+  ctx.strokeStyle = '#323844'
+  ctx.lineWidth = Math.max(2, Math.round(w * 0.004))
+  // Horizontal plate (front)
+  ctx.fillRect(w * 0.270, h * 0.398, w * 0.175, h * 0.075)
+  ctx.strokeRect(w * 0.270, h * 0.398, w * 0.175, h * 0.075)
+  // Vertical plate (rear)
+  ctx.fillRect(w * 0.278, h * 0.598, w * 0.105, h * 0.118)
+  ctx.strokeRect(w * 0.278, h * 0.598, w * 0.105, h * 0.118)
+  // Small secondary side-bumper plate decals
+  ctx.fillRect(w * 0.252, h * 0.168, w * 0.048, h * 0.070)
+  ctx.fillRect(w * 0.315, h * 0.480, w * 0.032, h * 0.048)
+
+  const cleaned = new T.CanvasTexture(canvas)
+  cleaned.colorSpace = T.SRGBColorSpace
+  cleaned.flipY = mat.map!.flipY
+  cleaned.wrapS = mat.map!.wrapS
+  cleaned.wrapT = mat.map!.wrapT
+  cleaned.anisotropy = 4
+  mat.map = cleaned
+  // Restore true Alpine White & vibrant BMW M-stripe colors (remove dusty salmon/pink tint)
+  mat.color.setHex(0xffffff)
+  mat.roughness = 0.22
+  mat.metalness = 0.22
+  if (mat instanceof T.MeshPhysicalMaterial) {
+    mat.clearcoat = 1.0
+    mat.clearcoatRoughness = 0.05
+  }
+  mat.needsUpdate = true
+}
+
 export async function tryLoadGLBCar(
   carId: CarId,
   envMap?: T.Texture
@@ -195,8 +248,12 @@ export async function tryLoadGLBCar(
   if (!template) return null
 
   // Clone geometry/hierarchy from cached template so subsequent swaps are near-instant!
-  const root = template.clone(true)
+  // Wrap inside a pivot group before applying FORWARD_YAW so FBXLoader's internal
+  // root rotation (e.g. BMW M2) is NEVER corrupted or flipped upside down.
+  const modelRoot = template.clone(true)
+  const root = new T.Group()
   root.name = `GLBVehicle:${carId}`
+  root.add(modelRoot)
   if (FORWARD_YAW[carId]) root.rotation.y = FORWARD_YAW[carId]!
 
   const paintMats: T.MeshStandardMaterial[] = []
@@ -245,6 +302,16 @@ export async function tryLoadGLBCar(
         mat.map = customPlateTex
         mat.color.setHex(0xffffff)
         mat.needsUpdate = true
+      }
+      if (carId === 'bmw-m4') {
+        // Restore true Alpine White + Motorsport Blue colors & remove Asphalt Airborne 8 plates
+        cleanBmwM2Texture(mat)
+        const nameKey = (mat.name + ' ' + obj.name).toLowerCase()
+        if (!isGlassMaterial(mat.name, obj.name) && !/tyre|tire|wheel|rim|bottom|carbon|glow/.test(nameKey)) {
+          mat.color.setHex(0xffffff)
+          mat.roughness = Math.min(mat.roughness, 0.28)
+          mat.needsUpdate = true
+        }
       }
       if (isBodyMaterial(mat.name, obj.name)) paintMats.push(mat)
       if (isCaliperMaterial(mat.name)) caliperMats.push(mat)

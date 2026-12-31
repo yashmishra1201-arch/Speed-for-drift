@@ -204,10 +204,11 @@ function integrate(car: Car, input: Input, grip: number, slope: number, drag: nu
   const pressure = clamp(Number(input.brake), 0, 1)
   const reverse = pressure > 0 && !pedal && !lock
   car.brakeTime = reverse && u <= 0.1 ? car.brakeTime + step : 0
-  const backing = car.brakeTime > 0.32 || (reverse && u < -0.1)
+  // S / ArrowDown is dedicated to reverse across all cars (Space handles handbrake).
+  const backing = reverse
   const stopping = u < -0.1 && pedal > 0
-  const footBrake = backing || lock ? 0 : stopping ? pedal : pressure
-  car.braking = lock || footBrake > 0
+  const footBrake = backing || lock ? 0 : stopping ? pedal : 0
+  car.braking = lock || footBrake > 0 || (reverse && u > 0.1)
   const gas = car.braking || backing ? 0 : pedal
   car.lift = car.braking ? 0 : Math.max(0, car.lift - step * 2.3, car.gas - gas)
   car.gas = approach(car.gas, gas, gas > car.gas ? 7 : 6)
@@ -270,7 +271,7 @@ function integrate(car: Car, input: Input, grip: number, slope: number, drag: nu
   const frontSide = front * cos + frontX * sin
   const lateral = frontSide + rear
   // Limit powered reversing without clipping momentum during a spin.
-  const reverseDrive = backing ? 4 * pressure * smooth(u, -8, -7.5) : 0
+  const reverseDrive = backing ? 11 * pressure * (tuning?.brakeScale ?? 1) * smooth(u, -18, -16.5) : 0
   const engine = rearDrive + frontDrive * cos - reverseDrive
   // Push along the nose even when the tires are sliding at full load.
   let forward = u + (engine + slope - fast * front * sin + nitro(car, input)) * step

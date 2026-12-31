@@ -165,12 +165,85 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
   const tabPanels = root.querySelectorAll<HTMLElement>('[data-custom-panel]')
   const mapPickButtons = root.querySelectorAll<HTMLButtonElement>('[data-map-pick]')
 
+  const WM_PIN = '0000'
+  const WM_UNLOCK_KEY = 'dfs-wm-unlocked'
+  const pinModal = root.querySelector<HTMLElement>('#wm-pin-modal')
+  const pinInput = root.querySelector<HTMLInputElement>('#wm-pin-input')
+  const pinError = root.querySelector<HTMLElement>('#wm-pin-error')
+  const pinSubmit = root.querySelector<HTMLButtonElement>('#wm-pin-submit')
+  const pinCancel = root.querySelector<HTMLButtonElement>('#wm-pin-cancel')
+  const pinClose = root.querySelector<HTMLButtonElement>('#wm-pin-close')
+
+  function isWhiteMountainUnlocked() {
+    try {
+      return localStorage.getItem(WM_UNLOCK_KEY) === '1'
+    } catch {
+      return false
+    }
+  }
+  function closePinModal() {
+    if (pinModal) pinModal.hidden = true
+    if (pinError) pinError.hidden = true
+    if (pinInput) pinInput.value = ''
+  }
+  function openPinModal() {
+    if (!pinModal) return
+    if (pinError) pinError.hidden = true
+    if (pinInput) pinInput.value = ''
+    pinModal.hidden = false
+    window.setTimeout(() => pinInput?.focus(), 40)
+  }
+  function tryUnlockWhiteMountain() {
+    if (!pinInput) return
+    if (pinInput.value.trim() === WM_PIN) {
+      try {
+        localStorage.setItem(WM_UNLOCK_KEY, '1')
+      } catch {
+        // Ignore storage restrictions
+      }
+      closePinModal()
+      setSelection({ trackMap: 'suzuka' })
+      syncMapPicks()
+    } else {
+      if (pinError) pinError.hidden = false
+      pinInput.value = ''
+      pinInput.focus()
+    }
+  }
+  pinSubmit?.addEventListener('click', tryUnlockWhiteMountain)
+  pinCancel?.addEventListener('click', closePinModal)
+  pinClose?.addEventListener('click', closePinModal)
+  pinInput?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      tryUnlockWhiteMountain()
+    } else if (e.key === 'Escape') {
+      closePinModal()
+    }
+  })
+
   function syncMapPicks() {
-    mapPickButtons.forEach(b => b.classList.toggle('active', b.dataset.mapPick === 'fuji'))
+    const unlocked = isWhiteMountainUnlocked()
+    if (!unlocked && getSelection().trackMap === 'suzuka') {
+      setSelection({ trackMap: 'fuji' })
+    }
+    const activeMap = getSelection().trackMap
+    mapPickButtons.forEach(b => {
+      const isWM = b.dataset.mapPick === 'suzuka'
+      b.classList.toggle('active', b.dataset.mapPick === activeMap)
+      b.classList.toggle('locked', isWM && !unlocked)
+      const lockIcon = b.querySelector<HTMLElement>('.map-lock-icon')
+      if (lockIcon) lockIcon.hidden = unlocked
+    })
   }
   mapPickButtons.forEach(btn => {
     btn.onclick = () => {
-      setSelection({ trackMap: 'fuji' })
+      const pick = btn.dataset.mapPick === 'suzuka' ? 'suzuka' : 'fuji'
+      if (pick === 'suzuka' && !isWhiteMountainUnlocked()) {
+        openPinModal()
+        return
+      }
+      setSelection({ trackMap: pick })
       syncMapPicks()
     }
   })
@@ -595,13 +668,27 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
       currentGLB = undefined
     }
     if (spec.id === 'porsche-911' || spec.id === 'bmw-m4' || spec.id === 'nissan-gtr-r35' || spec.id === 'toyota-gr-supra' || spec.id === 'lamborghini-huracan') {
-      // Hold the showroom veil smoothly while the full-quality 3D model finishes loading.
-      fadeOverlay.classList.add('active')
-      fadeOverlay.textContent = `Loading ${spec.brand} ${spec.name}…`
+      // Show the showroom immediately with the procedural rig so the user is never stuck
+      // on a black loading screen while large HD 3D models download on slower connections.
+      fadeOverlay.classList.remove('active')
+      fadeOverlay.textContent = ''
+      const previewRig = createCarModel(spec.id, paintId, wheelId, envMap)
+      const initSel = getSelection()
+      if (initSel.customPaintHex !== undefined) previewRig.setCustomPaint(initSel.customPaintHex)
+      turntable.add(previewRig.group)
+      currentRig = previewRig
+
       void tryLoadGLBCar(spec.id, envMap).then(glb => {
         if (!glb || disposed || myToken !== loadToken) {
           glb?.dispose()
+          fadeOverlay.classList.remove('active')
+          fadeOverlay.textContent = ''
           return
+        }
+        if (currentRig) {
+          turntable.remove(currentRig.group)
+          currentRig.dispose()
+          currentRig = undefined
         }
         currentGLB = glb
         const curSel = getSelection()
@@ -611,10 +698,6 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
         fadeOverlay.textContent = ''
       }).catch(err => {
         console.warn('Could not load 3D showroom model:', err)
-        if (disposed || myToken !== loadToken) return
-        const fallbackRig = createCarModel(spec.id, paintId, wheelId, envMap)
-        turntable.add(fallbackRig.group)
-        currentRig = fallbackRig
         fadeOverlay.classList.remove('active')
         fadeOverlay.textContent = ''
       })

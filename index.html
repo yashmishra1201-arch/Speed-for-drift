@@ -390,10 +390,13 @@
         </div>
 
         <div class="garage-actions-wrap">
-          <div class="map-selector" role="group" aria-label="Select Map" hidden>
+          <div class="map-selector" role="group" aria-label="Select Map">
             <span class="map-selector-label">Select Map</span>
             <div class="map-selector-pills">
               <button type="button" data-map-pick="fuji" class="map-pick-btn active">Mount Fuji</button>
+              <button type="button" data-map-pick="suzuka" class="map-pick-btn">
+                <span class="map-lock-icon" aria-hidden="true">🔒</span> White Mountain
+              </button>
             </div>
           </div>
           <div id="garage-dots" class="garage-dots" role="group" aria-label="Vehicle carousel"></div>
@@ -406,6 +409,25 @@
               </svg>
               Start Race
             </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="wm-pin-modal" class="mp-modal" hidden role="dialog" aria-modal="true" aria-label="Unlock White Mountain">
+        <div class="mp-card pin-card">
+          <div class="mp-header">
+            <div>
+              <p class="mp-kicker">Locked Map</p>
+              <h3>Unlock White Mountain</h3>
+            </div>
+            <button type="button" id="wm-pin-close" class="mp-close" aria-label="Close">×</button>
+          </div>
+          <p class="mp-note">Enter the 4-digit PIN to unlock the alpine pass track.</p>
+          <input type="password" id="wm-pin-input" class="pin-input" inputmode="numeric" maxlength="4" placeholder="••••" autocomplete="off" aria-label="4-digit PIN" />
+          <p id="wm-pin-error" class="pin-error" hidden>Incorrect PIN. Try again.</p>
+          <div class="pin-actions">
+            <button type="button" id="wm-pin-cancel" class="garage-select-btn">Cancel</button>
+            <button type="button" id="wm-pin-submit" class="garage-drive-btn">Unlock</button>
           </div>
         </div>
       </div>

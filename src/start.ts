@@ -87,5 +87,13 @@ if (first && 'key' in first) {
   window.addEventListener('blur', () => { press.held = false }, { signal: events.signal })
 }
 events.abort()
-const { startGame } = await import('./main.ts')
-await startGame(audio, first)
+if (first && 'action' in first && first.action === 'drive' && getSelection().trackMap === 'suzuka') {
+  const { startSuzuka } = await import('./suzuka.ts')
+  await startSuzuka(audio, () => {
+    location.hash = '#garage'
+    location.reload()
+  })
+} else {
+  const { startGame } = await import('./main.ts')
+  await startGame(audio, first)
+}
