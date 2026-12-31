@@ -668,27 +668,18 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
       currentGLB = undefined
     }
     if (spec.id === 'porsche-911' || spec.id === 'bmw-m4' || spec.id === 'nissan-gtr-r35' || spec.id === 'toyota-gr-supra' || spec.id === 'lamborghini-huracan') {
-      // Show the showroom immediately with the procedural rig so the user is never stuck
-      // on a black loading screen while large HD 3D models download on slower connections.
-      fadeOverlay.classList.remove('active')
-      fadeOverlay.textContent = ''
-      const previewRig = createCarModel(spec.id, paintId, wheelId, envMap)
-      const initSel = getSelection()
-      if (initSel.customPaintHex !== undefined) previewRig.setCustomPaint(initSel.customPaintHex)
-      turntable.add(previewRig.group)
-      currentRig = previewRig
+      // Show the clean loading overlay until the real HD 3D model finishes loading (never show the procedural fallback car).
+      fadeOverlay.classList.add('active')
+      fadeOverlay.textContent = `Loading ${spec.brand} ${spec.name}…`
 
       void tryLoadGLBCar(spec.id, envMap).then(glb => {
-        if (!glb || disposed || myToken !== loadToken) {
+        if (disposed || myToken !== loadToken) {
           glb?.dispose()
-          fadeOverlay.classList.remove('active')
-          fadeOverlay.textContent = ''
           return
         }
-        if (currentRig) {
-          turntable.remove(currentRig.group)
-          currentRig.dispose()
-          currentRig = undefined
+        if (!glb) {
+          fadeOverlay.textContent = `Could not load ${spec.brand} ${spec.name}. Please refresh.`
+          return
         }
         currentGLB = glb
         const curSel = getSelection()
@@ -698,8 +689,8 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
         fadeOverlay.textContent = ''
       }).catch(err => {
         console.warn('Could not load 3D showroom model:', err)
-        fadeOverlay.classList.remove('active')
-        fadeOverlay.textContent = ''
+        if (disposed || myToken !== loadToken) return
+        fadeOverlay.textContent = `Could not load ${spec.brand} ${spec.name}. Please refresh.`
       })
     } else {
       fadeOverlay.classList.remove('active')
