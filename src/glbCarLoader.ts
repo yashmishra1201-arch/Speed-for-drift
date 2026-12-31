@@ -41,17 +41,46 @@ const usdzLoader = new USDZLoader()
 const fbxLoader = new FBXLoader()
 const inflightBytes = new Map<string, Promise<ArrayBuffer | null>>()
 const parsedCache = new Map<CarId, Promise<T.Group | null>>()
+const progressListeners = new Map<string, Set<(pct: number) => void>>()
+const lastProgress = new Map<string, number>()
 const CACHE_NAME = 'fuji-drift-glb-v3'
+
+function addProgressListener(key: string, cb?: (pct: number) => void): () => void {
+  if (!cb) return () => {}
+  let set = progressListeners.get(key)
+  if (!set) {
+    set = new Set()
+    progressListeners.set(key, set)
+  }
+  set.add(cb)
+  const prev = lastProgress.get(key)
+  if (prev !== undefined && prev > 0) cb(prev)
+  return () => {
+    set?.delete(cb)
+  }
+}
+
+function emitProgress(key: string, pct: number) {
+  lastProgress.set(key, pct)
+  progressListeners.get(key)?.forEach(fn => fn(pct))
+}
 
 // Download with streaming progress, avoiding triple RAM copies on large GLBs (e.g. 59 MB Porsche).
 // Huge files (> 25 MB) rely on the immutable HTTP cache header in vercel.json instead of Cache.put().
 async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): Promise<ArrayBuffer | null> {
-  if (inflightBytes.has(url)) return inflightBytes.get(url)!
+  const detach = addProgressListener(url, onProgress)
+  if (inflightBytes.has(url)) {
+    try {
+      return await inflightBytes.get(url)!
+    } finally {
+      detach()
+    }
+  }
   const job = (async () => {
     const cache = typeof caches !== 'undefined' ? await caches.open(CACHE_NAME).catch(() => undefined) : undefined
     const cached = await cache?.match(url).catch(() => undefined)
     if (cached) {
-      onProgress?.(100)
+      emitProgress(url, 100)
       return await cached.arrayBuffer()
     }
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -65,10 +94,11 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
         if (total > 0 && total < 25 * 1024 * 1024) {
           void cache?.put(url, res.clone()).catch(() => {})
         }
-        if (res.body && total > 0 && onProgress) {
+        if (res.body && total > 0) {
           const reader = res.body.getReader()
           const buf = new Uint8Array(total)
           let offset = 0
+          let lastEmit = -1
           while (true) {
             const { done, value } = await reader.read()
             if (done) break
@@ -77,14 +107,18 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
                 buf.set(value, offset)
               }
               offset += value.byteLength
-              onProgress(Math.min(99, Math.round((offset / total) * 100)))
+              const pct = Math.min(99, Math.round((offset / total) * 100))
+              if (pct !== lastEmit) {
+                lastEmit = pct
+                emitProgress(url, pct)
+              }
             }
           }
-          onProgress(100)
+          emitProgress(url, 100)
           return buf.buffer
         }
         const ab = await res.arrayBuffer()
-        onProgress?.(100)
+        emitProgress(url, 100)
         return ab
       } catch (err) {
         console.warn(`Fetch attempt ${attempt + 1} failed for ${url}:`, err)
@@ -93,11 +127,18 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
     return null
   })().then(res => {
     // Never cache failures so Retry / revisiting a car can recover cleanly.
-    if (!res) inflightBytes.delete(url)
+    if (!res) {
+      inflightBytes.delete(url)
+      lastProgress.delete(url)
+    }
     return res
   })
   inflightBytes.set(url, job)
-  return job
+  try {
+    return await job
+  } finally {
+    detach()
+  }
 }
 
 // Pre-warm AND pre-parse a vehicle GLB during the intro screen.
@@ -112,27 +153,35 @@ export function preloadAllGLBCars() {
 }
 
 function getParsedTemplate(carId: CarId, onProgress?: (pct: number) => void): Promise<T.Group | null> {
-  const existing = parsedCache.get(carId)
-  if (existing) return existing
   const url = GLB_PATHS[carId]
   if (!url) return Promise.resolve(null)
+  const existing = parsedCache.get(carId)
+  if (existing) {
+    const detach = addProgressListener(url, onProgress)
+    return existing.finally(detach)
+  }
 
   const job = (async () => {
     if (url.toLowerCase().endsWith('.fbx')) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const fbx = await fbxLoader.loadAsync(url, ev => {
-            if (ev.total > 0 && onProgress) {
-              onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
-            }
-          })
-          onProgress?.(100)
-          return fbx
-        } catch (err) {
-          console.warn(`FBX attempt ${attempt + 1} failed for ${url}:`, err)
+      const detach = addProgressListener(url, onProgress)
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const fbx = await fbxLoader.loadAsync(url, ev => {
+              if (ev.total > 0) {
+                emitProgress(url, Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
+              }
+            })
+            emitProgress(url, 100)
+            return fbx
+          } catch (err) {
+            console.warn(`FBX attempt ${attempt + 1} failed for ${url}:`, err)
+          }
         }
+        return null
+      } finally {
+        detach()
       }
-      return null
     }
     const bytes = await fetchGLBBytes(url, onProgress)
     if (!bytes) return null
@@ -148,7 +197,10 @@ function getParsedTemplate(carId: CarId, onProgress?: (pct: number) => void): Pr
     })
     .then(group => {
       // Never cache null failures permanently.
-      if (!group) parsedCache.delete(carId)
+      if (!group) {
+        parsedCache.delete(carId)
+        lastProgress.delete(url)
+      }
       return group
     })
   parsedCache.set(carId, job)
