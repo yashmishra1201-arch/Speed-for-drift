@@ -1354,16 +1354,17 @@ body.in-garage #pedals {
   transition: width 0.22s ease-out;
 }
 .garage-load-fill.indeterminate {
-  width: 38%;
-  animation: garage-load-slide 1.25s ease-in-out infinite;
+  width: 48%;
+  animation: garage-load-slide 1.15s ease-in-out infinite;
 }
 .garage-fade.retry .garage-load-fill {
   background: rgba(255, 92, 92, 0.7);
   box-shadow: none;
 }
 @keyframes garage-load-slide {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(280%); }
+  0% { transform: translateX(-60%); }
+  50% { transform: translateX(110%); }
+  100% { transform: translateX(-60%); }
 }
 
 @media (max-width: 980px) {

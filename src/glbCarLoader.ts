@@ -83,6 +83,7 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
       emitProgress(url, 100)
       return await cached.arrayBuffer()
     }
+    const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const res = await fetch(url, { priority: 'high' })
@@ -90,10 +91,7 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
         const contentType = res.headers.get('Content-Type') ?? ''
         if (contentType.includes('text/html')) return null
         const total = Number(res.headers.get('Content-Length') ?? 0)
-        // Only mirror smaller files (< 25 MB) into Cache Storage so mobile/low-RAM devices don't OOM
-        if (total > 0 && total < 25 * 1024 * 1024) {
-          void cache?.put(url, res.clone()).catch(() => {})
-        }
+        let ab: ArrayBuffer
         if (res.body && total > 0) {
           const reader = res.body.getReader()
           const buf = new Uint8Array(total)
@@ -114,10 +112,23 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
               }
             }
           }
-          emitProgress(url, 100)
-          return buf.buffer
+          ab = buf.buffer
+        } else {
+          ab = await res.arrayBuffer()
         }
-        const ab = await res.arrayBuffer()
+        // Persist in Cache Storage AFTER streaming (zero res.clone() RAM spike during download)
+        // so reloads of ALL cars — including the 59 MB Porsche — are instant on >= 4 GB devices.
+        if (cache && (devMem >= 4 || ab.byteLength < 25 * 1024 * 1024)) {
+          void cache.put(
+            url,
+            new Response(ab, {
+              headers: {
+                'Content-Type': contentType || 'model/gltf-binary',
+                'Content-Length': String(ab.byteLength)
+              }
+            })
+          ).catch(() => {})
+        }
         emitProgress(url, 100)
         return ab
       } catch (err) {
