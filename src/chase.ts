@@ -1,7 +1,7 @@
 import { finishes, loadAsset, models } from './sceneAssets.ts'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { at, frame, length, lerp, meters, nearby, roadProfile, shop, wrap } from './map.ts'
+import { at, frame, ground, length, lerp, meters, nearby, roadProfile, shop, wrap } from './map.ts'
 import { carSurfaces, finishCar } from './skyline.ts'
 import { fitAfterfire } from './afterfire.ts'
 import { type Car, wheelbase } from './driving.ts'
@@ -108,7 +108,10 @@ export function drivingPose(car: Car) {
     return new T.Vector3(x, onDeck(x, z), z).normalize()
   }
   const grade = onDeck(dx - lateral * right.x, dz - lateral * right.z)
-  const center = new T.Vector3(car.x, p.y + grade + (leftY + rightY) * 0.5, car.z)
+  const roadY = p.y + grade + (leftY + rightY) * 0.5
+  const offroad = T.MathUtils.smoothstep(Math.abs(lateral), 5.5, 9.5)
+  const terrainY = offroad > 0 ? ground(car.x, car.z) : roadY
+  const center = new T.Vector3(car.x, T.MathUtils.lerp(roadY, terrainY, offroad), car.z)
   const pace = T.MathUtils.smoothstep(car.cameraSpeed, 0, 36)
   const lean = car.cameraLean
   const rig = {

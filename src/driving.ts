@@ -89,9 +89,11 @@ function approach(value: number, target: number, rate: number) {
   return value + clamp(target - value, -rate * step, rate * step)
 }
 
-// Distance from the centreline in map units, including room for open-verge slides.
+// Distance from the centreline in map units, including room for open-verge slides
+// and full off-road jungle/hill exploration in live driving mode.
 function boundary(s: number, side: number) {
   if (bridges.some(b => Math.abs(s - b.s) < b.half + 2.5)) return bridgeClearance
+  if (isVehiclePhysicsEnabled()) return 280
   const alongside = (r: { side: number; start: number; run: number }) =>
     r.side === side && s >= r.start - 2 && s <= r.start + r.run + 2
   const rail = rails.find(alongside)
@@ -288,7 +290,9 @@ export function drive(car: Car, input: Input) {
   // Work spent pushing soft soil aside, plus the speed-dependent cost
   // of clearing water. Ramp in from rest without changing hill starts.
   const plough = damp * (.07 + damp * .0005 * u * u * smooth(Math.abs(u), 14, 24))
-  const drag = 0.34 + 0.0024 * u * u + verge * (1 + Math.abs(u) * 0.5) + plough
+  const freeRoam = isVehiclePhysicsEnabled()
+  const vergeDrag = freeRoam ? verge * (0.28 + Math.abs(u) * 0.015) : verge * (1 + Math.abs(u) * 0.5)
+  const drag = 0.34 + 0.0024 * u * u + vergeDrag + plough
   const lateral = integrate(car, input, grip, slope, drag, material === 'Gravel')
   car.impact *= Math.exp(-14*step)
   const hit = contact(car)
@@ -309,7 +313,7 @@ export function drive(car: Car, input: Input) {
   // Count sustained travel against the route, even in a forward gear.
   // A backwards-facing car can still be sliding down the course.
   const progress = car.direction === 'clockwise' ? alongRoad : -alongRoad
-  car.wrongWayTicks = progress < -0.5 ? car.wrongWayTicks + 1 : 0
+  car.wrongWayTicks = progress < -0.5 && !(freeRoam && distance > 10) ? car.wrongWayTicks + 1 : 0
   car.recovered = false
   if (car.wrongWayTicks * step >= 3) {
     const { mudLeft, mudRight } = car

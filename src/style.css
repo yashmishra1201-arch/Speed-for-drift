@@ -1926,6 +1926,14 @@ body.weather-rain #rain-layer {
   background: radial-gradient(circle at 35% 35%, #ff8286, #e8111b 55%, #7a0006);
   box-shadow: 0 0 22px 6px rgba(232, 17, 27, 0.78), inset 0 2px 6px rgba(255, 220, 220, 0.45);
 }
+.f1-lights.rev .f1-pod i {
+  background: radial-gradient(circle at 35% 35%, #ffe699, #f5a623 58%, #8f5400);
+  box-shadow: 0 0 18px 4px rgba(245, 166, 35, 0.65);
+}
+.f1-lights.rev .f1-lights-label {
+  color: #ffd066;
+  border-color: rgba(245, 166, 35, 0.6);
+}
 .f1-lights.go .f1-pod i {
   background: radial-gradient(circle at 35% 35%, #8effb8, #12d95c 58%, #07632a);
   box-shadow: 0 0 22px 6px rgba(18, 217, 92, 0.75);
@@ -1944,4 +1952,26 @@ body.weather-rain #rain-layer {
 .f1-lights.go .f1-lights-label {
   color: #54f58f;
   border-color: rgba(84, 245, 143, 0.55);
+}
+.f1-engine-btn {
+  pointer-events: auto;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: rgba(245, 166, 35, 0.22);
+  border: 1px solid rgba(245, 166, 35, 0.72);
+  color: #ffe299;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.f1-engine-btn:hover {
+  background: rgba(245, 166, 35, 0.36);
+}
+.f1-lights.go .f1-engine-btn,
+.f1-engine-btn.started {
+  display: none;
 }

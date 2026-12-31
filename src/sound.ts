@@ -94,19 +94,45 @@ export function sound() {
     button.blur()
   }
   button.addEventListener('click', toggle)
+  let bmwLoop: HTMLAudioElement | undefined
+  function stopBmwLoop() {
+    if (bmwLoop && !bmwLoop.paused) bmwLoop.pause()
+  }
+
   return {
     unlock,
     toggle,
     update(car: Car | undefined, shade: number, rate: number, patches: WetContact[]) {
-      if (!node) return
+      const isBmw = getActiveVehicle().id === 'bmw-m4'
       if (!car || muted || document.hidden || !document.hasFocus()) {
-        if (audible) node.port.postMessage({ ...voiceState, audible: false })
+        stopBmwLoop()
+        if (node && audible) node.port.postMessage({ ...voiceState, audible: false })
         audible = false
         return
       }
+      if (isBmw) {
+        if (!bmwLoop) {
+          bmwLoop = new Audio('/audio/bmw-m4.mp3')
+          bmwLoop.loop = true
+          bmwLoop.preload = 'auto'
+        }
+        const rpmFrac = clamp((car.rpm - 900) / 6200, 0, 1)
+        const gasBoost = car.gear ? car.gas : 0.3
+        bmwLoop.volume = clamp(0.28 + rpmFrac * 0.48 + gasBoost * 0.22, 0.2, 0.95)
+        bmwLoop.playbackRate = clamp(0.82 + rpmFrac * 0.72, 0.75, 1.55)
+        if (bmwLoop.paused) void bmwLoop.play().catch(() => {})
+      } else {
+        stopBmwLoop()
+      }
+      if (!node) return
       audible = true
       voiceState = voice(car, shade, rate, patches)
-      node.port.postMessage({ ...voiceState, audible })
+      if (isBmw) {
+        // Keep tire/gravel/road/impact sound while letting the real BMW M4 exhaust lead
+        node.port.postMessage({ ...voiceState, load: voiceState.load * 0.18, audible })
+      } else {
+        node.port.postMessage({ ...voiceState, audible })
+      }
     }
   }
 }

@@ -22,7 +22,24 @@ import type { sound } from './sound.ts'
 export type GarageChoice = 'drive' | 'map'
 
 // Synthesize a punchy, realistic automotive ignition + throttle blip rev tailored to each engine layout.
-function playEngineStartAudio(toneScale = 1.0, naV10 = false) {
+let bmwAudioEl: HTMLAudioElement | null = null
+function playBmwAudio(): boolean {
+  try {
+    if (!bmwAudioEl) {
+      bmwAudioEl = new Audio('/audio/bmw-m4.mp3')
+      bmwAudioEl.preload = 'auto'
+    }
+    bmwAudioEl.currentTime = 0
+    bmwAudioEl.volume = 0.85
+    void bmwAudioEl.play().catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}
+
+function playEngineStartAudio(toneScale = 1.0, naV10 = false, carId?: string) {
+  if (carId === 'bmw-m4' && playBmwAudio()) return
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     if (!AudioCtx) return
@@ -639,7 +656,7 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
     autoRotate = true
     targetDistance = 5.45
     audio.unlock()
-    playEngineStartAudio(spec.handling.exhaustTone, spec.id === 'lamborghini-huracan')
+    playEngineStartAudio(spec.handling.exhaustTone, spec.id === 'lamborghini-huracan', spec.id)
     updateUI()
   }
 
@@ -761,7 +778,7 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
         setSelection({ carId: spec.id, paintId: sel.paintId, wheelId: sel.wheelId })
         cinematicTimer = 0.7
         audio.unlock()
-        playEngineStartAudio(spec.handling.exhaustTone, spec.id === 'lamborghini-huracan')
+        playEngineStartAudio(spec.handling.exhaustTone, spec.id === 'lamborghini-huracan', spec.id)
         fadeOverlay.classList.add('active')
         window.setTimeout(finish, 520)
       } else {

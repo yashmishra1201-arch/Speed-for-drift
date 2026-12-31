@@ -197,6 +197,9 @@ async function openGarage() {
     startDriving()
   }
   restartFrames()
+  if (mp.active && mode === 'drive') {
+    startF1Lights(6600)
+  }
 }
 function preview(position: number, animate = false) {
   if (mode !== 'route') {
@@ -255,6 +258,10 @@ function togglePlayback() {
   playing = !playing
 }
 function startDriving(recover = false) {
+  if (mp.active && !recover) {
+    // Always start multiplayer races on the iconic sunny cherry-blossom village straight (s = 0)
+    s = 0
+  }
   if (mode !== 'drive') startStation = s
   change('drive')
   let spawnS = s
@@ -280,9 +287,6 @@ function startDriving(recover = false) {
   dust.clear()
   elapsed = 0
   canvas.focus({ preventScroll: true })
-  if (mp.active && !recover) {
-    startF1Lights(5600)
-  }
   simulate(0)
 }
 let padIndex: number | undefined
@@ -299,25 +303,32 @@ function simulate(dt: number) {
       : undefined
   input = drivingInput(keys, pad)
   if (isLaunchLocked()) {
-    input = { ...input, throttle: 0, brake: 1, nitro: false, handbrake: false }
-  }
-  elapsed += dt
-  while (elapsed >= step) {
-    elapsed -= step
-    if (round === 1 && !lap.ticks && !input.throttle && !input.brake && !input.nitro) continue
+    // Hard-freeze the car on the starting grid until the green light (zero forward/reverse/roll, clock at 0:00.000)
+    input = { ...input, throttle: 0, brake: 0, nitro: false, handbrake: true }
+    car.forward = 0
+    car.sideways = 0
+    car.yawRate = 0
     Object.assign(previous, car)
-    const hit = drive(car, input)
-    if (lap.ticks < maxTicks) {
-      lap.record(input)
-      lap.advance(car, hit)
-      if (lap.finished) {
-        reportLap(lap, round++)
-        lap = lap.next(car)
-      }
-    }
-    if (car.recovered) {
+    elapsed = 0
+  } else {
+    elapsed += dt
+    while (elapsed >= step) {
+      elapsed -= step
+      if (round === 1 && !lap.ticks && !input.throttle && !input.brake && !input.nitro) continue
       Object.assign(previous, car)
-      dust.clear()
+      const hit = drive(car, input)
+      if (lap.ticks < maxTicks) {
+        lap.record(input)
+        lap.advance(car, hit)
+        if (lap.finished) {
+          reportLap(lap, round++)
+          lap = lap.next(car)
+        }
+      }
+      if (car.recovered) {
+        Object.assign(previous, car)
+        dust.clear()
+      }
     }
   }
   s = car.s
@@ -623,6 +634,9 @@ export async function startGame(soundEngine: ReturnType<typeof sound>, first?: M
   loading.style.setProperty('--ready', '1')
   restartFrames()
   if (loading.isConnected) loading.remove()
+  if (mp.active && mode === 'drive') {
+    startF1Lights(6600)
+  }
 }
 
 function renderFrame(now: number) {
