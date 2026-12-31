@@ -84,58 +84,71 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
       return await cached.arrayBuffer()
     }
     const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await fetch(url, { priority: 'high' })
-        if (!res.ok) continue
-        const contentType = res.headers.get('Content-Type') ?? ''
-        if (contentType.includes('text/html')) return null
-        const total = Number(res.headers.get('Content-Length') ?? 0)
-        let ab: ArrayBuffer
-        if (res.body && total > 0) {
-          const reader = res.body.getReader()
-          const buf = new Uint8Array(total)
-          let offset = 0
-          let lastEmit = -1
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            if (value) {
-              if (offset + value.byteLength <= buf.byteLength) {
-                buf.set(value, offset)
-              }
-              offset += value.byteLength
-              const pct = Math.min(99, Math.round((offset / total) * 100))
-              if (pct !== lastEmit) {
-                lastEmit = pct
-                emitProgress(url, pct)
-              }
+    const CHUNK = 2 * 1024 * 1024 // 2 MB resumable chunks so dropped connections never restart from 0%
+    try {
+      // Probe total byte length & range support with a tiny 1-byte Range GET (also works where HEAD fails)
+      const probe = await fetch(url, { headers: { Range: 'bytes=0-0' }, priority: 'high' })
+      if (!probe.ok) return null
+      const contentType = probe.headers.get('Content-Type') ?? ''
+      if (contentType.includes('text/html')) return null
+      const cr = probe.headers.get('Content-Range') ?? ''
+      const m = cr.match(/\/(\d+)$/)
+      const total = m ? Number(m[1]) : Number(probe.headers.get('Content-Length') ?? 0)
+      let ab: ArrayBuffer
+
+      if (probe.status === 206 && total > CHUNK) {
+        const out = new Uint8Array(total)
+        let offset = 0
+        while (offset < total) {
+          const end = Math.min(total - 1, offset + CHUNK - 1)
+          let gotChunk = false
+          for (let attempt = 0; attempt < 4; attempt++) {
+            try {
+              const r = await fetch(url, {
+                headers: { Range: `bytes=${offset}-${end}` },
+                priority: 'high'
+              })
+              if (!r.ok) continue
+              const part = new Uint8Array(await r.arrayBuffer())
+              if (part.byteLength === 0) continue
+              out.set(part.subarray(0, Math.min(part.byteLength, total - offset)), offset)
+              offset += part.byteLength
+              gotChunk = true
+              emitProgress(url, Math.min(99, Math.round((offset / total) * 100)))
+              break
+            } catch (err) {
+              console.warn(`Chunk ${offset}-${end} attempt ${attempt + 1} failed for ${url}:`, err)
             }
           }
-          ab = buf.buffer
-        } else {
-          ab = await res.arrayBuffer()
+          if (!gotChunk) return null
         }
-        // Persist in Cache Storage AFTER streaming (zero res.clone() RAM spike during download)
-        // so reloads of ALL cars — including the 59 MB Porsche — are instant on >= 4 GB devices.
-        if (cache && (devMem >= 4 || ab.byteLength < 25 * 1024 * 1024)) {
-          void cache.put(
-            url,
-            new Response(ab, {
-              headers: {
-                'Content-Type': contentType || 'model/gltf-binary',
-                'Content-Length': String(ab.byteLength)
-              }
-            })
-          ).catch(() => {})
-        }
-        emitProgress(url, 100)
-        return ab
-      } catch (err) {
-        console.warn(`Fetch attempt ${attempt + 1} failed for ${url}:`, err)
+        ab = out.buffer
+      } else {
+        // Fallback single-shot fetch for small files or servers without 206 Range support
+        const res = await fetch(url, { priority: 'high' })
+        if (!res.ok) return null
+        ab = await res.arrayBuffer()
       }
+
+      // Persist finished bytes into Cache Storage (zero res.clone() RAM spike during download)
+      // so reloads of ALL cars — including the 59 MB Porsche — are instant on >= 4 GB devices.
+      if (cache && (devMem >= 4 || ab.byteLength < 25 * 1024 * 1024)) {
+        void cache.put(
+          url,
+          new Response(ab, {
+            headers: {
+              'Content-Type': contentType || 'model/gltf-binary',
+              'Content-Length': String(ab.byteLength)
+            }
+          })
+        ).catch(() => {})
+      }
+      emitProgress(url, 100)
+      return ab
+    } catch (err) {
+      console.warn(`Failed to download ${url}:`, err)
+      return null
     }
-    return null
   })().then(res => {
     // Never cache failures so Retry / revisiting a car can recover cleanly.
     if (!res) {

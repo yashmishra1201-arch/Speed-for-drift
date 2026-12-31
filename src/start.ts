@@ -65,6 +65,8 @@ if (!location.hash || location.hash === '#map' || location.hash === '#garage') {
     if (introChoice === 'drive') {
       first = { station: 0, action: 'drive' }
     } else {
+      // Stop background Mount Fuji warming while in the Garage so cars get 100% bandwidth.
+      preload.abort()
       while (true) {
         const garageChoice = await showGarage(audio)
         if (garageChoice === 'drive') {
