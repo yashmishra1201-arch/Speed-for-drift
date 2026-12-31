@@ -46,7 +46,11 @@ const { scene, sun, skyLight, sky, probe, props, time, roadMesh, flutter, showMe
   vehicle, floatBoats, reflectMountains } = await buildWorld(renderer, fraction => {
   loading.style.setProperty('--ready', String(.07 + .77 * fraction))
 }).catch(error => {
-  loading.textContent = 'Could not load the scene. Reload to try again.'
+  const detail = error instanceof Error ? error.message : String(error)
+  loading.textContent = `Could not load the scene (${detail.slice(0, 90)}). Tap to reload.`
+  loading.style.pointerEvents = 'auto'
+  loading.style.cursor = 'pointer'
+  loading.onclick = () => location.reload()
   throw error
 })
 const warmSun = sun.color.clone()

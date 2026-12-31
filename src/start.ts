@@ -1,5 +1,11 @@
 import type { MapChoice } from './mapMenu.ts'
 
+// Auto-recover once if a browser tab stays open across a Vercel redeploy and hits a stale chunk 404.
+window.addEventListener('vite:preloadError', event => {
+  event.preventDefault()
+  location.reload()
+})
+
 // iPadOS can request desktop sites and identify itself as a Mac.
 const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
