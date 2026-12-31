@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createCarModel, type CarRig } from './carModels.ts'
-import { tryLoadGLBCar, type LoadedGLBCar } from './glbCarLoader.ts'
+import { preloadAllGLBCars, tryLoadGLBCar, type LoadedGLBCar } from './glbCarLoader.ts'
 import { getSelection, setSelection } from './garageState.ts'
 import { mp, MAX_PLAYERS, normalizeCode } from './multiplayer.ts'
 import {
@@ -727,6 +727,8 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
         if (curSel.customPaintHex !== undefined) glb.setCustomPaint(curSel.customPaintHex)
         turntable.add(glb.group)
         clearLoadUI()
+        // Now that the active car is ready, quietly preload the remaining cars & maps one by one.
+        preloadAllGLBCars(spec.id)
       }).catch(err => {
         console.warn('Could not load 3D showroom model:', err)
         if (disposed || myToken !== loadToken) return

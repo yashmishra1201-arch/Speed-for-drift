@@ -146,10 +146,27 @@ export function preloadGLBCar(carId: CarId) {
   return getParsedTemplate(carId)
 }
 
-// Do not saturate mobile/slow connections by downloading all ~100 MB of cars at once.
-// Each car loads immediately with full bandwidth and live progress when selected.
-export function preloadAllGLBCars() {
-  // Intentionally lazy to prevent OOM & bandwidth contention across devices.
+// Sequential background preloader: runs one car at a time (smallest first) after the
+// currently viewed car is already on screen, then warms the White Mountain map file.
+let bgQueueStarted = false
+const bgOrder: CarId[] = ['bmw-m4', 'nissan-gtr-r35', 'toyota-gr-supra', 'lamborghini-huracan', 'porsche-911']
+
+export function preloadAllGLBCars(skipCarId?: CarId) {
+  if (bgQueueStarted) return
+  bgQueueStarted = true
+  void (async () => {
+    for (const id of bgOrder) {
+      if (id === skipCarId || parsedCache.has(id)) continue
+      await getParsedTemplate(id)
+    }
+    // Warm White Mountain track into HTTP cache at low priority once all cars are ready.
+    try {
+      const r = await fetch('/models/white-mountain.usdz', { priority: 'low' as RequestPriority })
+      if (r.ok) await r.arrayBuffer()
+    } catch {
+      // Ignore background warm failures; clicking White Mountain will retry normally.
+    }
+  })()
 }
 
 function getParsedTemplate(carId: CarId, onProgress?: (pct: number) => void): Promise<T.Group | null> {
