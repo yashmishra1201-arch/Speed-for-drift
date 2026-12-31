@@ -356,46 +356,6 @@ export async function tryLoadGLBCar(
     group.add(fillTop)
   }
 
-  // Mount crisp custom "OMM" rear license plate flush against the actual BMW rear bumper mesh
-  if (carId === 'bmw-m4') {
-    const ommTex = createCustomPlateTexture('OMM')
-    if (ommTex) {
-      ommTex.flipY = true
-      root.updateMatrixWorld(true)
-      const boxNow = new T.Box3().setFromObject(root)
-      const size = boxNow.getSize(new T.Vector3())
-      const plateMat = new T.MeshStandardMaterial({
-        map: ommTex,
-        roughness: 0.32,
-        metalness: 0.15,
-        side: T.DoubleSide
-      })
-      const plateGeo = new T.PlaneGeometry(0.46, 0.115)
-      const rearPlate = new T.Mesh(plateGeo, plateMat)
-      rearPlate.name = 'BMW_CustomPlate_OMM'
-
-      // Raycast from behind the car (+Z rear after FORWARD_YAW) onto the exact rear number-plate recess
-      const rayY = size.y * 0.54
-      const raycaster = new T.Raycaster(
-        new T.Vector3(0, rayY, boxNow.max.z + 2),
-        new T.Vector3(0, 0, -1)
-      )
-      const hits = raycaster.intersectObject(root, true)
-      if (hits.length > 0) {
-        const hit = hits[0]
-        rearPlate.position.copy(hit.point)
-        rearPlate.position.z += 0.008
-        if (hit.face) {
-          const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
-          if (n.z < 0) n.negate()
-          rearPlate.lookAt(rearPlate.position.clone().add(n))
-        }
-      } else {
-        rearPlate.position.set(0, rayY, boxNow.max.z + 0.008)
-      }
-      group.add(rearPlate)
-    }
-  }
 
   return {
     group,
