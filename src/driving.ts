@@ -1,7 +1,8 @@
-import { bridgeClearance, bridges, clamp, frame, lerp, meters, moisture, nearby, rails, retainingWalls, smooth, surface, wrap } from './map.ts'
+import { bridgeClearance, bridges, clamp, frame, lerp, meters, moisture, nearby, rails, retainingWalls, river, shore, smooth, surface, width, wrap } from './map.ts'
 import { idle, powertrain } from './powertrain.ts'
 import { radius, runningGear, suspend, wheelbase } from './ride.ts'
 import { getActiveVehicle, isVehiclePhysicsEnabled } from './garageState.ts'
+import { resolveObstacles } from './obstacles.ts'
 
 export const step = 1 / 120
 export const nitroDuration = 2
@@ -89,11 +90,11 @@ function approach(value: number, target: number, rate: number) {
   return value + clamp(target - value, -rate * step, rate * step)
 }
 
-// Distance from the centreline in map units, including room for open-verge slides
-// and full off-road jungle/hill exploration in live driving mode.
+// Solid guardrails, bridge parapets, stone walls, and roadside corridor boundaries.
+// Keeps the car cleanly on the drivable road & open gravel verges so it can never pass through
+// stone walls, utility poles, fences, houses, trees, or the lake.
 function boundary(s: number, side: number) {
   if (bridges.some(b => Math.abs(s - b.s) < b.half + 2.5)) return bridgeClearance
-  if (isVehiclePhysicsEnabled()) return 280
   const alongside = (r: { side: number; start: number; run: number }) =>
     r.side === side && s >= r.start - 2 && s <= r.start + r.run + 2
   const rail = rails.find(alongside)
@@ -102,7 +103,18 @@ function boundary(s: number, side: number) {
   return 9
 }
 
+export type FenceBreakHandler = (x: number, y: number, z: number, nx: number, nz: number, impact: number) => void
+let onFenceBreak: FenceBreakHandler | undefined
+const brokenFences = new Set<string>()
+export function setFenceBreakHandler(fn: FenceBreakHandler | undefined) {
+  onFenceBreak = fn
+}
+export function resetBrokenFences() {
+  brokenFences.clear()
+}
+
 // Resolve the component into the rail, retaining tangential speed on glancing hits.
+// High-speed impacts (>= 9.5 m/s) can smash through non-bridge guardrails/fencing with debris.
 function contact(car: Car) {
   const road = nearby(car.x, car.z)
   car.s = wrap(road.s)
@@ -119,11 +131,30 @@ function contact(car: Car) {
   const extent = (0.9 * Math.abs(across) + 2.3 * Math.abs(along)) / meters
   const penetration = (car.x - p.x) * nx + (car.z - p.z) * nz + extent - edge
   if (penetration <= 0) return false
+
+  const impact = along * car.forward + across * car.sideways
+  const onBridge = bridges.some(b => Math.abs(car.s - b.s) < b.half + 2.5)
+  const alongWall = retainingWalls.some(r => r.side === side && car.s >= r.start - 2 && car.s <= r.start + r.run + 2)
+  const segKey = `${Math.floor(car.s / 12)}:${side}`
+  const alreadyBroken = brokenFences.has(segKey)
+  const canBreak = isVehiclePhysicsEnabled() && !onBridge && !alongWall
+
+  if (canBreak && (alreadyBroken || impact >= 9.5)) {
+    if (!alreadyBroken) {
+      brokenFences.add(segKey)
+      car.impact = Math.max(car.impact, impact * 1.15)
+      onFenceBreak?.(p.x + nx * edge, p.y + 0.65 / meters, p.z + nz * edge, nx, nz, impact)
+      // Realistic momentum loss crashing through fencing
+      car.forward *= 0.68
+      car.sideways *= 0.68
+    }
+    return true
+  }
+
   car.x -= penetration * nx
   car.z -= penetration * nz
-  const impact = along * car.forward + across * car.sideways
   if (impact <= 0) return true
-  car.impact = Math.max(car.impact,impact)
+  car.impact = Math.max(car.impact, impact)
   car.forward -= 1.12 * impact * along
   car.sideways -= 1.12 * impact * across
   // A glancing scrape stays recoverable. Riding a barrier into a corner
@@ -286,18 +317,57 @@ export function drive(car: Car, input: Input) {
   // surface film, shearing loose aggregate accounts for most resistance.
   const adhesion = 1 - .88*Math.max(car.skid,car.lock)
   const load = lerp(1,car.verticalLoad,.17*adhesion)
-  const grip = gravity * lerp(friction[material]*(1+(.004-.031*damp)*adhesion), 0.92, verge)*load
+  const freeRoam = isVehiclePhysicsEnabled()
+  const baseGrip = freeRoam ? friction[material] * 1.22 : friction[material]
+  const vergeGrip = freeRoam ? 1.15 : 0.92
+  const grip = gravity * lerp(baseGrip * (1 + (.004 - .031 * damp) * adhesion), vergeGrip, verge) * load
   // Work spent pushing soft soil aside, plus the speed-dependent cost
   // of clearing water. Ramp in from rest without changing hill starts.
   const plough = damp * (.07 + damp * .0005 * u * u * smooth(Math.abs(u), 14, 24))
-  const freeRoam = isVehiclePhysicsEnabled()
   const vergeDrag = freeRoam ? verge * (0.28 + Math.abs(u) * 0.015) : verge * (1 + Math.abs(u) * 0.5)
   const drag = 0.34 + 0.0024 * u * u + vergeDrag + plough
   const lateral = integrate(car, input, grip, slope, drag, material === 'Gravel')
   car.impact *= Math.exp(-14*step)
-  const hit = contact(car)
+  const boundaryHit = contact(car)
+  const obstacleHit = freeRoam ? resolveObstacles(car, meters) : false
+  let waterHit = false
+  if (freeRoam) {
+    // Keep the car strictly on dry land (cannot enter Lake Kawaguchi or the river off-bridge)
+    const onBridge = bridges.some(b => Math.abs(car.s - b.s) < b.half + 3)
+    const lakeEdge = shore(car.x) - 2.5
+    if (car.z > lakeEdge) {
+      car.z = lakeEdge
+      const cos = Math.cos(car.yaw), sin = Math.sin(car.yaw)
+      const vz = -cos * car.forward + sin * car.sideways
+      if (vz > 0) {
+        car.impact = Math.max(car.impact, vz * 0.6)
+        car.forward *= 0.4
+        car.sideways *= 0.4
+      }
+      waterHit = true
+    }
+    if (!onBridge) {
+      const rx = river(car.z)
+      const bank = width(car.z) + 1.8
+      const dx = car.x - rx
+      if (Math.abs(dx) < bank) {
+        const pushSide = dx >= 0 ? 1 : -1
+        car.x = rx + pushSide * bank
+        car.forward *= 0.45
+        car.sideways *= 0.45
+        waterHit = true
+      }
+    }
+  }
+  const hit = boundaryHit || obstacleHit || waterHit
 
   const velocity = Math.hypot(car.forward, car.sideways)
+  // Auto-recover smoothly back onto the track if the car ever slips outside the road corridor
+  if (freeRoam && distance > 11.5) {
+    const { mudLeft, mudRight } = car
+    Object.assign(car, spawn(car.s, car.direction), { mudLeft, mudRight, recovered: true })
+    return hit
+  }
   // Keep the deposits in the fixed-step snapshot so seeking through a
   // replay reproduces the same splatter. Slides throw more to one side.
   if (material === 'Gravel' && velocity > 0.1) {

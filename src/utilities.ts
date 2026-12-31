@@ -1,3 +1,4 @@
+import { registerObstacle } from './obstacles.ts'
 import { cableMaterial, Conductors } from './conductors.ts'
 import { poleModel, phases, secondary, communications } from './pole.ts'
 import { distributionPole, poleReflection, porcelain } from './materials.ts'
@@ -132,6 +133,7 @@ export function powerLines(scene: T.Scene, props: Props, feeds: T.Vector3[]) {
       if (side < 0 && i === 44) p.addScaledVector(cross.dir, 8)
       if (Math.hypot(p.x - shop.x, p.z - shop.z) < 20) p.addScaledVector(cross.right, 13)
       props.planting.reserve(p.x, p.z, 2.5)
+      registerObstacle(p.x, p.z, 0.55)
       castShade(p.x, p.z, 1.5, 0.71)
       props.contact(p.x, p.z, 0.59, 0.59)
       p.y = ground(p.x, p.z) + 10

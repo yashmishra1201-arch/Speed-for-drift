@@ -1,3 +1,4 @@
+import { registerObstacle } from './obstacles.ts'
 import { orchards } from './orchard.ts'
 import { yardTrees } from './gardens.ts'
 import { castShade } from './light.ts'
@@ -230,6 +231,7 @@ function sakuraDrift(props: Props, x: number, z: number) {
 }
 
 function grow(props: Props, tree: Tree, firstBranch = tree.h * 0.32) {
+  registerObstacle(tree.x, tree.z, Math.max(0.45, tree.h * 0.032))
   const { x, y, z, h, species, angle, detail } = tree
   const cedar = species === 'cedar',
     cherry = species === 'cherry'
@@ -514,7 +516,10 @@ export function plant(props: Props) {
         0xf5ffd9,
         x
       )
-      if ((d + 18) % 10 === 0) props.place('boulder', x, ground(x, z), z, 3.2, 2.4, 3, 0xb5c990, x)
+      if ((d + 18) % 10 === 0) {
+        props.place('boulder', x, ground(x, z), z, 3.2, 2.4, 3, 0xb5c990, x)
+        registerObstacle(x, z, 1.35)
+      }
     }
   // Larger plants sit behind the low flowering fringe.
   for (let s = 0; s < length; s += 1.8) {
@@ -540,7 +545,10 @@ export function plant(props: Props) {
     const y = ground(x, z, road)
     if (y - road.y < 1.2) continue
     const r = 0.55 + random() ** 2 * 2.15
-    if (i % 3 === 0) props.place('boulder', x, y - 0.35, z, r * 1.85, r * 1.34, r * 1.53, 0xabaa86, i)
+    if (i % 3 === 0) {
+      props.place('boulder', x, y - 0.35, z, r * 1.85, r * 1.34, r * 1.53, 0xabaa86, i)
+      registerObstacle(x, z, Math.max(0.7, r * 0.78))
+    }
     else props.place('fern', x, y + 0.28, z, r * 1.72, r * 1.15, r * 1.75, 0xd1e4af, i)
   }
   // A ragged mix of pioneers and scrub at the little sawmill and

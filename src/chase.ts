@@ -173,6 +173,12 @@ export function chaseCamera(
   offset.applyAxisAngle(up, -heading)
   offset.applyAxisAngle(new T.Vector3().crossVectors(up, offset).normalize(), -pitch)
   camera.position.copy(focus).addScaledVector(offset, 1 / meters)
+  // Never allow the camera to dip below the terrain or underneath the road/bridge deck.
+  const camGround = ground(camera.position.x, camera.position.z) + 0.95 / meters
+  const camRoad = nearby(camera.position.x, camera.position.z)
+  const camRoadFloor = camRoad.d < 11 ? frame(camRoad.s).p.y + 0.85 / meters : -Infinity
+  const minCamY = Math.max(camGround, camRoadFloor)
+  if (camera.position.y < minCamY) camera.position.y = minCamY
   // Lead the turn in drive mode. The automatic preview favors the rear axle.
   if (pose.rig) focus.addScaledVector(trailing.clone().cross(up), (behind * pose.rig.look) / meters)
   else focus.addScaledVector(trailing.clone().sub(direction), (1.3 * follow) / meters)
@@ -354,6 +360,10 @@ export async function loadCar(reflection: T.Texture) {
           Math.PI,
           driving ? driving.roll + driving.camber : 0
         )
+        const frontSpin = driving ? driving.frontSpin : spin
+        const rearSpin = driving ? driving.rearSpin : spin
+        const steerAngle = wheelSteer(steer, 0)
+        activeGLB.setWheels(frontSpin, rearSpin, steerAngle)
       } else {
         wheels.forEach((wheel, i) => {
           if (!wheel || !uprights[i]) return

@@ -3,6 +3,7 @@ import { showGarage, getSelectedCarLabel } from './garage.ts'
 import { enableVehiclePhysics, getSelection, setSelection } from './garageState.ts'
 import { WEATHER_MODES, type CarId, type WeatherId } from './vehicles.ts'
 import { mp } from './multiplayer.ts'
+import { updateMinimap } from './minimap.ts'
 import { cancelF1Lights, isLaunchLocked, startF1Lights } from './startLights.ts'
 import { tryLoadGLBCar, type LoadedGLBCar } from './glbCarLoader.ts'
 import { createCarModel, type CarRig } from './carModels.ts'
@@ -28,7 +29,7 @@ import {
   renderCar
 } from './chase.ts'
 import { readout, updateInstruments } from './instruments.ts'
-import { drive, spawn, step } from './driving.ts'
+import { drive, resetBrokenFences, setFenceBreakHandler, spawn, step } from './driving.ts'
 import { circuit, driftAngle, Lap, maxTicks } from './competition.ts'
 import { lapTime, reportLap, resetLaps } from './leaderboard.ts'
 import { driveKeys, drivingInput } from './input.ts'
@@ -285,6 +286,7 @@ function startDriving(recover = false) {
   round = 1
   Object.assign(previous, car)
   dust.clear()
+  if (!recover) resetBrokenFences()
   elapsed = 0
   canvas.focus({ preventScroll: true })
   simulate(0)
@@ -316,7 +318,39 @@ function simulate(dt: number) {
       elapsed -= step
       if (round === 1 && !lap.ticks && !input.throttle && !input.brake && !input.nitro) continue
       Object.assign(previous, car)
-      const hit = drive(car, input)
+      const boundaryHit = drive(car, input)
+      let mpHit = false
+      if (mp.active) {
+        const minSep = 2.4 / meters
+        const remotes = mp.getRemotes()
+        for (let i = 0; i < remotes.length; i++) {
+          const r = remotes[i]
+          const dx = car.x - r.x
+          const dz = car.z - r.z
+          const dSq = dx * dx + dz * dz
+          if (dSq > 0.0001 && dSq < minSep * minSep) {
+            const d = Math.sqrt(dSq)
+            const nx = dx / d
+            const nz = dz / d
+            const pen = minSep - d
+            car.x += nx * pen * 0.65
+            car.z += nz * pen * 0.65
+            const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw)
+            const along = nx * sin - nz * cos
+            const across = nx * cos + nz * sin
+            const vn = along * car.forward + across * car.sideways
+            if (vn < 0) {
+              car.impact = Math.max(car.impact, -vn)
+              car.forward -= 1.18 * vn * along
+              car.sideways -= 1.18 * vn * across
+              car.forward *= 0.72
+              car.sideways *= 0.72
+            }
+            mpHit = true
+          }
+        }
+      }
+      const hit = boundaryHit || mpHit
       if (lap.ticks < maxTicks) {
         lap.record(input)
         lap.advance(car, hit)
@@ -668,6 +702,11 @@ function renderFrame(now: number) {
   else if (mode === 'drive') dust.update(dt, vehicle.car, car)
   else if (mode === 'route') dust.update(playing ? dt : 0, vehicle.car)
   syncMultiplayerCars(dt)
+  updateFenceDebris(dt)
+  updateMinimap(
+    mode === 'drive' && vehicle.car.visible ? { x: car.x, z: car.z, yaw: car.yaw, slot: mp.active ? mp.slot : 0 } : undefined,
+    mp.active ? mp.getRemotes() : []
+  )
   audio.update(active ? car : undefined, forest, 1, dust.patches)
   windTime.value = time.value = now / 1000
   motes(time.value, forest, canvas.height)
@@ -821,5 +860,62 @@ function syncMultiplayerCars(dt: number) {
     entry.group.rotation.y += diff * alpha
     entry.glb?.setBraking(r.braking, r.speed)
     entry.rig?.setBraking(r.braking, r.speed)
+  }
+}
+
+// ── Breakable Fence Debris Burst ──
+interface DebrisPiece {
+  mesh: T.Mesh
+  vx: number
+  vy: number
+  vz: number
+  rx: number
+  ry: number
+  life: number
+}
+const fenceDebris: DebrisPiece[] = []
+const debrisGeo = new T.BoxGeometry(0.16, 0.04, 0.65)
+const debrisWoodMat = new T.MeshStandardMaterial({ color: 0x8b6742, roughness: 0.9 })
+const debrisMetalMat = new T.MeshStandardMaterial({ color: 0xbac2cb, metalness: 0.75, roughness: 0.35 })
+
+setFenceBreakHandler((x, y, z, nx, nz, impact) => {
+  const speed = Math.min(20, Math.max(6, impact))
+  for (let i = 0; i < 16; i++) {
+    const mesh = new T.Mesh(debrisGeo, i % 3 === 0 ? debrisMetalMat : debrisWoodMat)
+    const sScale = 0.7 + Math.random() * 1.1
+    mesh.scale.set(sScale / meters, sScale / meters, sScale / meters)
+    mesh.position.set(
+      x + (Math.random() - 0.5) * 0.6,
+      y + (Math.random() - 0.2) * 0.4,
+      z + (Math.random() - 0.5) * 0.6
+    )
+    scene.add(mesh)
+    fenceDebris.push({
+      mesh,
+      vx: (nx * (0.4 + Math.random() * 0.9) + (Math.random() - 0.5) * 1.1) * speed / meters,
+      vy: (2.8 + Math.random() * 5.2) / meters,
+      vz: (nz * (0.4 + Math.random() * 0.9) + (Math.random() - 0.5) * 1.1) * speed / meters,
+      rx: (Math.random() - 0.5) * 12,
+      ry: (Math.random() - 0.5) * 12,
+      life: 2.2 + Math.random() * 0.9
+    })
+  }
+})
+
+function updateFenceDebris(dt: number) {
+  for (let i = fenceDebris.length - 1; i >= 0; i--) {
+    const d = fenceDebris[i]
+    d.life -= dt
+    if (d.life <= 0) {
+      scene.remove(d.mesh)
+      fenceDebris.splice(i, 1)
+      continue
+    }
+    d.vy -= (14 / meters) * dt
+    d.mesh.position.x += d.vx * dt
+    d.mesh.position.y += d.vy * dt
+    d.mesh.position.z += d.vz * dt
+    d.mesh.rotation.x += d.rx * dt
+    d.mesh.rotation.y += d.ry * dt
   }
 }

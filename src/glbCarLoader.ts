@@ -23,6 +23,7 @@ export interface LoadedGLBCar {
   setHeadlights(intensity: number): void
   setBraking(braking: boolean, speed?: number): void
   setExhaustGlow(intensity: number): void
+  setWheels(frontSpin: number, rearSpin: number, steer: number): void
   dispose(): void
 }
 
@@ -299,10 +300,10 @@ export async function tryLoadGLBCar(
   }
 
   const wheelIds = [
-    ['WheelFL', 'WHEEL_LF', 'Wheel_FL', 'wheel_fl'],
-    ['WheelFR', 'WHEEL_RF', 'Wheel_FR', 'wheel_fr'],
-    ['WheelRL', 'WHEEL_LR', 'Wheel_RL', 'wheel_rl'],
-    ['WheelRR', 'WHEEL_RR', 'Wheel_RR', 'wheel_rr']
+    ['WheelFL', 'WHEEL_LF', 'Wheel_FL', 'wheel_fl', 'x0_wheel_fl_13'],
+    ['WheelFR', 'WHEEL_RF', 'Wheel_FR', 'wheel_fr', 'x0_wheel_fr_12'],
+    ['WheelRL', 'WHEEL_LR', 'Wheel_RL', 'wheel_rl', 'x0_wheel_bl_30'],
+    ['WheelRR', 'WHEEL_RR', 'Wheel_RR', 'wheel_rr', 'x0_wheel_br_27']
   ]
   const uprightIds = [
     ['UprightFL', 'SUSP_LF', 'Upright_FL'],
@@ -312,7 +313,13 @@ export async function tryLoadGLBCar(
   ]
 
   const wheels = wheelIds.map(list => findPivot(list)).filter((x): x is T.Object3D => !!x)
+  const wheelBaseQuats = wheels.map(w => w.quaternion.clone())
+  const spinAxisX = new T.Vector3(1, 0, 0)
+  const steerAxisY = new T.Vector3(0, 1, 0)
+  const tmpSpinQ = new T.Quaternion()
+  const tmpSteerQ = new T.Quaternion()
   const uprights = uprightIds.map(list => findPivot(list)).filter((x): x is T.Object3D => !!x)
+  const uprightBaseQuats = uprights.map(u => u.quaternion.clone())
   const chassis = root.getObjectByName('Chassis') ?? root
 
   // Normalize scale to exact real-world metres so every imported car matches the road
@@ -435,6 +442,28 @@ export async function tryLoadGLBCar(
     },
     setExhaustGlow(_intensity: number) {
       // Handled by Fuji Drift's exhaust afterfire plume shader in gameplay.
+    },
+    setWheels(frontSpin: number, rearSpin: number, steer: number) {
+      for (let i = 0; i < wheels.length; i++) {
+        const w = wheels[i]
+        const base = wheelBaseQuats[i]
+        if (!w || !base) continue
+        const spin = i < 2 ? frontSpin : rearSpin
+        tmpSpinQ.setFromAxisAngle(spinAxisX, spin)
+        if (i < 2 && !uprights[i]) {
+          tmpSteerQ.setFromAxisAngle(steerAxisY, steer)
+          w.quaternion.copy(base).premultiply(tmpSteerQ).multiply(tmpSpinQ)
+        } else {
+          w.quaternion.copy(base).multiply(tmpSpinQ)
+        }
+      }
+      for (let i = 0; i < Math.min(2, uprights.length); i++) {
+        const u = uprights[i]
+        const base = uprightBaseQuats[i]
+        if (!u || !base) continue
+        tmpSteerQ.setFromAxisAngle(steerAxisY, steer)
+        u.quaternion.copy(base).premultiply(tmpSteerQ)
+      }
     },
     dispose() {
       // Shared geometry belongs to parsedCache template; only dispose cloned materials!
