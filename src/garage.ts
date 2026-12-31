@@ -668,26 +668,51 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
       currentGLB = undefined
     }
     if (spec.id === 'porsche-911' || spec.id === 'bmw-m4' || spec.id === 'nissan-gtr-r35' || spec.id === 'toyota-gr-supra' || spec.id === 'lamborghini-huracan') {
-      // Show the clean loading overlay with live % progress until the real HD 3D model finishes loading.
-      fadeOverlay.classList.add('active')
-      fadeOverlay.textContent = `Loading ${spec.brand} ${spec.name}…`
-      fadeOverlay.onclick = null
-
+      // Show sleek loading bar with live % progress until the real HD 3D model finishes loading.
+      const setLoadUI = (label: string, pct: number, isRetry = false) => {
+        fadeOverlay.classList.add('active')
+        fadeOverlay.classList.toggle('retry', isRetry)
+        fadeOverlay.replaceChildren()
+        const box = document.createElement('div')
+        box.className = 'garage-load-box'
+        const row = document.createElement('div')
+        row.className = 'garage-load-row'
+        const text = document.createElement('span')
+        text.textContent = label
+        const pctEl = document.createElement('span')
+        pctEl.className = 'garage-load-pct'
+        pctEl.textContent = isRetry ? '' : pct > 0 ? `${pct}%` : ''
+        row.append(text, pctEl)
+        const track = document.createElement('div')
+        track.className = 'garage-load-track'
+        const fill = document.createElement('div')
+        fill.className = 'garage-load-fill' + (pct <= 0 && !isRetry ? ' indeterminate' : '')
+        if (pct > 0) fill.style.width = `${Math.min(100, pct)}%`
+        if (isRetry) fill.style.width = '100%'
+        track.append(fill)
+        box.append(row, track)
+        fadeOverlay.append(box)
+      }
+      const clearLoadUI = () => {
+        fadeOverlay.onclick = null
+        fadeOverlay.classList.remove('active', 'retry')
+        fadeOverlay.replaceChildren()
+      }
       const showRetry = () => {
-        fadeOverlay.textContent = `Could not load ${spec.brand} ${spec.name}. Tap to retry.`
-        fadeOverlay.style.cursor = 'pointer'
+        setLoadUI(`Could not load ${spec.brand} ${spec.name}. Tap to retry.`, 0, true)
         fadeOverlay.onclick = () => {
-          fadeOverlay.style.cursor = ''
           fadeOverlay.onclick = null
+          fadeOverlay.classList.remove('retry')
           showCar(currentIndex)
         }
       }
 
+      fadeOverlay.onclick = null
+      setLoadUI(`Loading ${spec.brand} ${spec.name}…`, 0)
+
       void tryLoadGLBCar(spec.id, envMap, pct => {
         if (disposed || myToken !== loadToken) return
-        fadeOverlay.textContent = pct > 0 && pct < 100
-          ? `Loading ${spec.brand} ${spec.name}… ${pct}%`
-          : `Loading ${spec.brand} ${spec.name}…`
+        setLoadUI(`Loading ${spec.brand} ${spec.name}…`, pct)
       }).then(glb => {
         if (disposed || myToken !== loadToken) {
           glb?.dispose()
@@ -701,10 +726,7 @@ export function showGarage(audio: ReturnType<typeof sound>): Promise<GarageChoic
         const curSel = getSelection()
         if (curSel.customPaintHex !== undefined) glb.setCustomPaint(curSel.customPaintHex)
         turntable.add(glb.group)
-        fadeOverlay.style.cursor = ''
-        fadeOverlay.onclick = null
-        fadeOverlay.classList.remove('active')
-        fadeOverlay.textContent = ''
+        clearLoadUI()
       }).catch(err => {
         console.warn('Could not load 3D showroom model:', err)
         if (disposed || myToken !== loadToken) return
