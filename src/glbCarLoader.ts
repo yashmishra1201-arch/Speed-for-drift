@@ -84,7 +84,8 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
       return await cached.arrayBuffer()
     }
     const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
-    const CHUNK = 2 * 1024 * 1024 // 2 MB resumable chunks so dropped connections never restart from 0%
+    const CHUNK = 4 * 1024 * 1024 // 4 MB parallel resumable chunks (zero compression, full resolution)
+    const CONCURRENCY = 6
     try {
       // Probe total byte length & range support with a tiny 1-byte Range GET (also works where HEAD fails)
       const probe = await fetch(url, { headers: { Range: 'bytes=0-0' }, priority: 'high' })
@@ -98,30 +99,48 @@ async function fetchGLBBytes(url: string, onProgress?: (pct: number) => void): P
 
       if (probe.status === 206 && total > CHUNK) {
         const out = new Uint8Array(total)
-        let offset = 0
-        while (offset < total) {
-          const end = Math.min(total - 1, offset + CHUNK - 1)
-          let gotChunk = false
-          for (let attempt = 0; attempt < 4; attempt++) {
-            try {
-              const r = await fetch(url, {
-                headers: { Range: `bytes=${offset}-${end}` },
-                priority: 'high'
-              })
-              if (!r.ok) continue
-              const part = new Uint8Array(await r.arrayBuffer())
-              if (part.byteLength === 0) continue
-              out.set(part.subarray(0, Math.min(part.byteLength, total - offset)), offset)
-              offset += part.byteLength
-              gotChunk = true
-              emitProgress(url, Math.min(99, Math.round((offset / total) * 100)))
-              break
-            } catch (err) {
-              console.warn(`Chunk ${offset}-${end} attempt ${attempt + 1} failed for ${url}:`, err)
+        const ranges: Array<[number, number]> = []
+        for (let offset = 0; offset < total; offset += CHUNK) {
+          ranges.push([offset, Math.min(total - 1, offset + CHUNK - 1)])
+        }
+        let nextIdx = 0
+        let downloaded = 0
+        let failed = false
+
+        const worker = async () => {
+          while (!failed) {
+            const idx = nextIdx++
+            if (idx >= ranges.length) return
+            const [offset, end] = ranges[idx]
+            let gotChunk = false
+            for (let attempt = 0; attempt < 4; attempt++) {
+              try {
+                const r = await fetch(url, {
+                  headers: { Range: `bytes=${offset}-${end}` },
+                  priority: 'high'
+                })
+                if (!r.ok) continue
+                const part = new Uint8Array(await r.arrayBuffer())
+                if (part.byteLength === 0) continue
+                out.set(part.subarray(0, Math.min(part.byteLength, total - offset)), offset)
+                downloaded += part.byteLength
+                gotChunk = true
+                emitProgress(url, Math.min(99, Math.round((downloaded / total) * 100)))
+                break
+              } catch (err) {
+                console.warn(`Chunk ${offset}-${end} attempt ${attempt + 1} failed for ${url}:`, err)
+              }
+            }
+            if (!gotChunk) {
+              failed = true
+              return
             }
           }
-          if (!gotChunk) return null
         }
+
+        const workers = Array.from({ length: Math.min(CONCURRENCY, ranges.length) }, () => worker())
+        await Promise.all(workers)
+        if (failed) return null
         ab = out.buffer
       } else {
         // Fallback single-shot fetch for small files or servers without 206 Range support

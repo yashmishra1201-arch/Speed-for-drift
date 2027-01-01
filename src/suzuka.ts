@@ -40,22 +40,22 @@ export async function startSuzuka(audio: ReturnType<typeof sound>, onOpenGarage:
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   renderer.toneMapping = T.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.18
+  renderer.toneMappingExposure = 0.86
 
   const scene = new T.Scene()
-  const fog = new T.FogExp2(0xd8e2ec, 0.00075)
+  const fog = new T.FogExp2(0xb8d0e8, 0.00048)
   scene.fog = fog
-  scene.background = new T.Color(0xc8d8e8)
+  scene.background = new T.Color(0x8fb8e0)
 
   const camera = new T.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.25, 6500)
 
-  const sun = new T.DirectionalLight(0xfff1d6, 2.95)
+  const sun = new T.DirectionalLight(0xfff1d6, 1.65)
   sun.position.set(160, 280, 140)
   scene.add(sun)
-  const hemi = new T.HemisphereLight(0xd8ebff, 0x3b4654, 1.32)
+  const hemi = new T.HemisphereLight(0xc8e0ff, 0x2c3642, 0.65)
   scene.add(hemi)
   // Soft atmospheric rim fill for crisp alpine car reflections
-  const rim = new T.DirectionalLight(0xaad0ff, 1.0)
+  const rim = new T.DirectionalLight(0x90bdf0, 0.45)
   rim.position.set(-140, 120, -180)
   scene.add(rim)
 
@@ -103,8 +103,8 @@ export async function startSuzuka(audio: ReturnType<typeof sound>, onOpenGarage:
   track.position.y -= box.min.y
   track.updateMatrixWorld(true)
 
-  // Allow USDZ blob textures to finish decoding before scanning for the paved road
-  await new Promise<void>(resolve => setTimeout(resolve, 650))
+  // Brief tick for USDZ blob textures to decode before scanning for the paved road
+  await new Promise<void>(resolve => setTimeout(resolve, 120))
 
   // Detect grey asphalt road textures with white lane stripes (rejecting bright snow & green trees)
   const matRoadScore = new Map<T.Material, number>()
@@ -480,7 +480,7 @@ export async function startSuzuka(audio: ReturnType<typeof sound>, onOpenGarage:
     } else if (weather === 'rain') {
       scene.background = new T.Color(0x526474); fog.color.setHex(0x526474); fog.density = 0.0024; sun.color.setHex(0xb8ccd8); sun.intensity = 1.35; hemi.intensity = 0.9; setCarHeadlights(1.3)
     } else {
-      scene.background = new T.Color(0xc8d8e8); fog.color.setHex(0xd8e2ec); fog.density = 0.00075; sun.color.setHex(0xfff4e0); sun.intensity = 2.7; hemi.intensity = 1.25; setCarHeadlights(0.45)
+      scene.background = new T.Color(0x8fb8e0); fog.color.setHex(0xb8d0e8); fog.density = 0.00048; sun.color.setHex(0xfff1d6); sun.intensity = 1.65; hemi.intensity = 0.65; setCarHeadlights(0.35)
     }
   }
   applyWeather()
@@ -880,8 +880,8 @@ export async function startSuzuka(audio: ReturnType<typeof sound>, onOpenGarage:
     // Chase camera calibrated to the 1.0x car scale with strict floor clamp
     const speedFrac = T.MathUtils.clamp(kmh / 260, 0, 1)
     if (camMode === 'bumper') {
-      camera.position.set(carX - sin * 2.1, carY + 0.92, carZ - cos * 2.1)
-      camera.lookAt(carX - sin * 26, carY + 0.78, carZ - cos * 26)
+      camera.position.set(carX - sin * 2.45, carY + 1.12, carZ - cos * 2.45)
+      camera.lookAt(carX - sin * 28, carY + 0.9, carZ - cos * 28)
       camera.fov = 66 + speedFrac * 12
     } else {
       const dist = camMode === 'close' ? 4.6 : 5.9
